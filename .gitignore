@@ -1,0 +1,18 @@
+# Large local assets / installs (not source)
+wheels/
+isaacgym/
+
+# Upstream source clone: kept as its own git repository
+repo/
+
+# Runtime outputs (regenerable)
+setup-logs/
+plots/
+*.log
+
+# Python
+__pycache__/
+*.pyc
+
+# OS
+.DS_Store
