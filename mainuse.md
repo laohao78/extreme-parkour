@@ -95,7 +95,24 @@ bash scripts/run_parkour.sh play.py --exptid 101-02 --web --delay --use_camera
 
 训练过程中可以随时重复运行，脚本会解析到日志的最新一次迭代。在 VSCode 里直接打开 PNG 即可查看。
 
-## 6. 常用路径
+## 6. 修改上游代码（repo/）的 patch 流程
+
+`repo/` 被父仓库忽略，本地修改必须导出成 patch 并提交到父仓库：
+
+```bash
+bash scripts/make_patch.sh
+git add patches/ && git commit -m "patch: 描述改动"
+```
+
+应用 patch 到干净的上游 checkout：
+
+```bash
+git -C repo apply patches/0001-....patch
+```
+
+详见 [patches/README.md](patches/README.md)。
+
+## 7. 常用路径
 
 | 内容 | 路径 |
 |---|---|

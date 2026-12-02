@@ -6,3 +6,8 @@ clone:  shallow (--depth 1)
 
 The clone lives in ./repo and keeps its own .git history; it is excluded
 from this parent repository via .gitignore.
+
+Local modifications
+-------------------
+Any local change to ./repo is exported as a patch into ./patches
+(see patches/README.md) instead of being left untracked.
