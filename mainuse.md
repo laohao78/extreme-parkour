@@ -93,6 +93,18 @@ bash scripts/run_parkour.sh play.py --exptid 101-02 --web --delay --use_camera
   惩罚项、动作噪声、value/surrogate loss、迭代耗时）
 - `plots/train-101-01-base.csv`：原始数据，可直接用于其他分析
 
+续训后日志的轮数会从 0 重新计；用偏移把多段日志拼成一条连续曲线：
+
+```bash
+/opt/conda/envs/parkour/bin/python scripts/plot_curves.py \
+  --log setup-logs/train-101-01-base.log \
+  --log setup-logs/train-101-03-base-cont.log:6000 \
+  --label "101-01-base → 101-03-base-cont (total)" \
+  --out plots/train-resume-to-8000.png
+```
+
+`--log` 后面的 `:6000` 是轮数偏移；图上虚线标出续训点，说明环境状态（地形课程、滑动平均）是从零恢复的。
+
 训练过程中可以随时重复运行，脚本会解析到日志的最新一次迭代。在 VSCode 里直接打开 PNG 即可查看。
 
 ## 6. 修改上游代码（repo/）的 patch 流程

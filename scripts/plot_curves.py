@@ -139,15 +139,44 @@ def draw_panel(ax, rows, series, title, show_xlabel=False):
 def main():
     here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     ap = argparse.ArgumentParser()
-    ap.add_argument("--log", default=os.path.join(
-        here, "setup-logs", "train-101-01-base.log"))
+    ap.add_argument("--log", action="append",
+                    help="log path, optionally with an iteration offset "
+                         "suffix, e.g. setup-logs/run2.log:6000. "
+                         "Repeat to stitch resumed runs together.")
+    ap.add_argument("--label", help="run label used in the chart title")
     ap.add_argument("--out", default=os.path.join(
         here, "plots", "train-101-01-base.png"))
     args = ap.parse_args()
 
-    rows = parse_log(args.log)
+    specs = args.log or [os.path.join(
+        here, "setup-logs", "train-101-01-base.log")]
+
+    merged = {}
+    seams = []
+    for spec in specs:
+        path, sep, off = spec.rpartition(":")
+        if sep and off.lstrip("-").isdigit():
+            offset = int(off)
+        else:
+            path, offset = spec, 0
+        if offset > 0:
+            seams.append(offset)
+        for r in parse_log(path):
+            if offset:
+                r = dict(r)
+                r["iteration"] += offset
+            merged[r["iteration"]] = r
+    rows = [merged[k] for k in sorted(merged)]
     if not rows:
-        raise SystemExit(f"no iteration blocks found in {args.log}")
+        raise SystemExit("no iteration blocks found in " + ", ".join(specs))
+
+    if args.label:
+        label = args.label
+    elif len(specs) == 1:
+        label = os.path.splitext(os.path.basename(specs[0]))[0]
+        label = label[6:] if label.startswith("train-") else label
+    else:
+        label = "combined run"
 
     os.makedirs(os.path.dirname(args.out), exist_ok=True)
     csv_path = os.path.splitext(args.out)[0] + ".csv"
@@ -196,11 +225,18 @@ def main():
         if logy:
             ax.set_yscale("log")
 
+    for seam in sorted(set(seams)):
+        for ax in axes.flat:
+            ax.axvline(seam, color=BASELINE, linewidth=0.9,
+                       linestyle=(0, (4, 3)), zorder=1)
+
     last = rows[-1]
-    sub = (f"iteration {last['iteration']} / 50000   ·   "
+    sub = (f"iteration {last['iteration']}   ·   "
            f"total timesteps {int(last.get('total_timesteps', 0)):,}   ·   "
            f"last iteration {last.get('iter_time', float('nan')):.2f}s")
-    fig.text(0.01, 0.975, "Extreme Parkour — training run 101-01-base",
+    if seams:
+        sub += "   ·   dashed = resume (env state not restored)"
+    fig.text(0.01, 0.975, f"Extreme Parkour — training run {label}",
              fontsize=14, color=INK, ha="left", va="top")
     fig.text(0.01, 0.945, sub, fontsize=9, color=INK2, ha="left", va="top")
     fig.tight_layout(rect=[0, 0, 0.985, 0.925])
