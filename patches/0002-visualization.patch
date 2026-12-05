@@ -1,0 +1,340 @@
+diff --git a/legged_gym/legged_gym/envs/base/legged_robot.py b/legged_gym/legged_gym/envs/base/legged_robot.py
+index 3c2830d..a178566 100644
+--- a/legged_gym/legged_gym/envs/base/legged_robot.py
++++ b/legged_gym/legged_gym/envs/base/legged_robot.py
+@@ -182,7 +182,8 @@ class LeggedRobot(BaseTask):
+ 
+         if self.global_counter % self.cfg.depth.update_interval != 0:
+             return
+-        self.gym.step_graphics(self.sim) # required to render in headless mode
++        if self.viewer is None:
++            self.gym.step_graphics(self.sim) # required to render in headless mode
+         self.gym.render_all_camera_sensors(self.sim)
+         self.gym.start_access_image_tensors(self.sim)
+ 
+@@ -203,6 +204,22 @@ class LeggedRobot(BaseTask):
+ 
+         self.gym.end_access_image_tensors(self.sim)
+ 
++        # show what the robot's own camera sees (color, upscaled for display)
++        if self.viewer is not None:
++            color = self.gym.get_camera_image(
++                self.sim, self.envs[self.lookat_id],
++                self.cam_handles[self.lookat_id], gymapi.IMAGE_COLOR)
++            color = color.reshape(color.shape[0], -1, 4)[..., :3]
++            color = cv2.cvtColor(color, cv2.COLOR_RGB2BGR)
++            color = cv2.resize(color, (424, 240), interpolation=cv2.INTER_NEAREST)
++            cv2.namedWindow("Camera Color", cv2.WINDOW_NORMAL)
++            cv2.imshow("Camera Color", color)
++            if not getattr(self, "_color_win_placed", False):
++                cv2.resizeWindow("Camera Color", 424, 240)
++                cv2.moveWindow("Camera Color", 1450, 300)
++                self._color_win_placed = True
++            cv2.waitKey(1)
++
+     def _update_goals(self):
+         next_flag = self.reach_goal_timer > self.cfg.env.reach_goal_delay / self.dt
+         self.cur_goal_idx[next_flag] += 1
+@@ -261,6 +278,10 @@ class LeggedRobot(BaseTask):
+         self.cur_goals = self._gather_cur_goals()
+         self.next_goals = self._gather_cur_goals(future=1)
+ 
++        # keep debug lines out of the camera renders (they would otherwise
++        # still be in the scene from the previous step)
++        if self.viewer is not None and self.cfg.depth.use_camera:
++            self.gym.clear_lines(self.viewer)
+         self.update_depth_buffer()
+ 
+         self.compute_observations() # in some cases a simulation step might be required to refresh some obs (for example body positions)
+@@ -272,13 +293,19 @@ class LeggedRobot(BaseTask):
+ 
+         if self.viewer and self.enable_viewer_sync and self.debug_viz:
+             self.gym.clear_lines(self.viewer)
+-            self._draw_height_samples()
++            if not self.cfg.depth.use_camera:
++                self._draw_height_samples()
+             self._draw_goals()
+             self._draw_feet()
++            self._draw_camera_frustum()
+             if self.cfg.depth.use_camera:
+                 window_name = "Depth Image"
+                 cv2.namedWindow(window_name, cv2.WINDOW_NORMAL)
+                 cv2.imshow("Depth Image", self.depth_buffer[self.lookat_id, -1].cpu().numpy() + 0.5)
++                if not getattr(self, "_depth_win_placed", False):
++                    cv2.resizeWindow(window_name, 424, 240)
++                    cv2.moveWindow(window_name, 1450, 40)
++                    self._depth_win_placed = True
+                 cv2.waitKey(1)
+ 
+     def reindex_feet(self, vec):
+@@ -881,7 +908,8 @@ class LeggedRobot(BaseTask):
+             
+             camera_position = np.copy(config.position)
+             camera_angle = np.random.uniform(config.angle[0], config.angle[1])
+-            
++            self.cam_angles.append(camera_angle)
++
+             local_transform.p = gymapi.Vec3(*camera_position)
+             local_transform.r = gymapi.Quat.from_euler_zyx(0, np.radians(camera_angle), 0)
+             root_handle = self.gym.get_actor_root_rigid_body_handle(env_handle, actor_handle)
+@@ -953,6 +981,7 @@ class LeggedRobot(BaseTask):
+         self.actor_handles = []
+         self.envs = []
+         self.cam_handles = []
++        self.cam_angles = []
+         self.cam_tensors = []
+         self.mass_params_tensor = torch.zeros(self.num_envs, 4, dtype=torch.float, device=self.device, requires_grad=False)
+         
+@@ -1106,24 +1135,23 @@ class LeggedRobot(BaseTask):
+             else:
+                 gymutil.draw_lines(sphere_geom, self.gym, self.viewer, self.envs[self.lookat_id], pose)
+         
+-        if not self.cfg.depth.use_camera:
+-            sphere_geom_arrow = gymutil.WireframeSphereGeometry(0.02, 16, 16, None, color=(1, 0.35, 0.25))
+-            pose_robot = self.root_states[self.lookat_id, :3].cpu().numpy()
+-            for i in range(5):
+-                norm = torch.norm(self.target_pos_rel, dim=-1, keepdim=True)
+-                target_vec_norm = self.target_pos_rel / (norm + 1e-5)
+-                pose_arrow = pose_robot[:2] + 0.1*(i+3) * target_vec_norm[self.lookat_id, :2].cpu().numpy()
+-                pose = gymapi.Transform(gymapi.Vec3(pose_arrow[0], pose_arrow[1], pose_robot[2]), r=None)
+-                gymutil.draw_lines(sphere_geom_arrow, self.gym, self.viewer, self.envs[self.lookat_id], pose)
+-            
+-            sphere_geom_arrow = gymutil.WireframeSphereGeometry(0.02, 16, 16, None, color=(0, 1, 0.5))
+-            for i in range(5):
+-                norm = torch.norm(self.next_target_pos_rel, dim=-1, keepdim=True)
+-                target_vec_norm = self.next_target_pos_rel / (norm + 1e-5)
+-                pose_arrow = pose_robot[:2] + 0.2*(i+3) * target_vec_norm[self.lookat_id, :2].cpu().numpy()
+-                pose = gymapi.Transform(gymapi.Vec3(pose_arrow[0], pose_arrow[1], pose_robot[2]), r=None)
+-                gymutil.draw_lines(sphere_geom_arrow, self.gym, self.viewer, self.envs[self.lookat_id], pose)
++        sphere_geom_arrow = gymutil.WireframeSphereGeometry(0.02, 16, 16, None, color=(1, 0.35, 0.25))
++        pose_robot = self.root_states[self.lookat_id, :3].cpu().numpy()
++        for i in range(5):
++            norm = torch.norm(self.target_pos_rel, dim=-1, keepdim=True)
++            target_vec_norm = self.target_pos_rel / (norm + 1e-5)
++            pose_arrow = pose_robot[:2] + 0.1*(i+3) * target_vec_norm[self.lookat_id, :2].cpu().numpy()
++            pose = gymapi.Transform(gymapi.Vec3(pose_arrow[0], pose_arrow[1], pose_robot[2]), r=None)
++            gymutil.draw_lines(sphere_geom_arrow, self.gym, self.viewer, self.envs[self.lookat_id], pose)
+         
++        sphere_geom_arrow = gymutil.WireframeSphereGeometry(0.02, 16, 16, None, color=(0, 1, 0.5))
++        for i in range(5):
++            norm = torch.norm(self.next_target_pos_rel, dim=-1, keepdim=True)
++            target_vec_norm = self.next_target_pos_rel / (norm + 1e-5)
++            pose_arrow = pose_robot[:2] + 0.2*(i+3) * target_vec_norm[self.lookat_id, :2].cpu().numpy()
++            pose = gymapi.Transform(gymapi.Vec3(pose_arrow[0], pose_arrow[1], pose_robot[2]), r=None)
++            gymutil.draw_lines(sphere_geom_arrow, self.gym, self.viewer, self.envs[self.lookat_id], pose)
++    
+     def _draw_feet(self):
+         if hasattr(self, 'feet_at_edge'):
+             non_edge_geom = gymutil.WireframeSphereGeometry(0.02, 16, 16, None, color=(0, 1, 0))
+@@ -1136,7 +1164,93 @@ class LeggedRobot(BaseTask):
+                     gymutil.draw_lines(edge_geom, self.gym, self.viewer, self.envs[i], pose)
+                 else:
+                     gymutil.draw_lines(non_edge_geom, self.gym, self.viewer, self.envs[i], pose)
+-    
++
++    def _draw_camera_frustum(self):
++        """Draw the mounted camera's pose and frustum for the looked-at env."""
++        if not getattr(self, "cam_handles", None):
++            return
++        i = self.lookat_id
++        root_p = self.root_states[i, :3]
++        root_q = self.root_states[i, 3:7]
++        angle = np.radians(float(self.cam_angles[i]))
++        local_p = torch.tensor(self.cfg.depth.position, device=self.device, dtype=torch.float)
++        lq = gymapi.Quat.from_euler_zyx(0, angle, 0)
++        local_q = torch.tensor([lq.x, lq.y, lq.z, lq.w], device=self.device, dtype=torch.float)
++        q = quat_mul(root_q.unsqueeze(0), local_q.unsqueeze(0))
++        origin = root_p + quat_rotate(root_q.unsqueeze(0), local_p.unsqueeze(0)).squeeze(0)
++
++        hfov = np.radians(float(self.cfg.depth.horizontal_fov))
++        aspect = float(self.cfg.depth.original[0]) / float(self.cfg.depth.original[1])
++        d = 0.4  # short FOV cone instead of the full 2 m frustum
++        w = np.tan(hfov / 2.0) * d      # horizontal half-width
++        h = w / aspect                   # vertical half-height
++        # camera local frame: +x forward, +y horizontal, +z up
++        far_pts = [[d, -w, -h], [d, -w, h], [d, w, h], [d, w, -h]]
++        # small camera body box (x forward, y width, z height)
++        bx, by, bz = 0.10, 0.06, 0.05
++        box = [[-bx/2, -by/2, -bz/2], [bx/2, -by/2, -bz/2],
++               [bx/2, by/2, -bz/2], [-bx/2, by/2, -bz/2],
++               [-bx/2, -by/2, bz/2], [bx/2, -by/2, bz/2],
++               [bx/2, by/2, bz/2], [-bx/2, by/2, bz/2]]
++        axes = [[0.25, 0.0, 0.0], [0.0, 0.08, 0.0], [0.0, 0.0, 0.08]]
++        local = np.asarray([[0.0, 0.0, 0.0]] + far_pts + box + axes, dtype=np.float32)
++
++        q = q.repeat(local.shape[0], 1)
++        pts = torch.from_numpy(local).to(self.device)
++        world = quat_rotate(q, pts).cpu().numpy()
++        world += origin.cpu().numpy()
++
++        o = world[0]
++        far = world[1:5]
++        body = world[5:13]
++        magenta = (1.0, 0.0, 1.0)
++        white = (1.0, 1.0, 1.0)
++        lines, colors = [], []
++
++        def add(a, b, color):
++            lines.append([a, b])
++            colors.append(color)
++
++        # thicken thin debug lines by drawing a small bundle of parallel copies
++        up_w = quat_rotate(q[:1], torch.tensor([[0.0, 0.0, 1.0]],
++                                               device=self.device)).cpu().numpy()[0]
++        right_w = quat_rotate(q[:1], torch.tensor([[0.0, 1.0, 0.0]],
++                                                  device=self.device)).cpu().numpy()[0]
++        bundle = [(-1, -1), (1, -1), (1, 1), (-1, 1)]
++
++        green = (0.0, 1.0, 0.0)
++        # rays to the four far corners (white)
++        for k in range(4):
++            for sy, sz in bundle:
++                off = 0.004 * (sy * up_w + sz * right_w)
++                add(o + off, far[k] + off, (0.9, 0.9, 0.9))
++        # far rectangle: width edges (y) green, height edges (z) magenta
++        for a, b in ((0, 3), (1, 2)):
++            for sy, sz in bundle:
++                off = 0.004 * (sy * up_w + sz * right_w)
++                add(far[a] + off, far[b] + off, green)
++        for a, b in ((0, 1), (2, 3)):
++            for sy, sz in bundle:
++                off = 0.004 * (sy * up_w + sz * right_w)
++                add(far[a] + off, far[b] + off, magenta)
++        # crosshair: green = width axis, magenta = height axis
++        add(0.5 * (far[0] + far[1]), 0.5 * (far[3] + far[2]), green)
++        add(0.5 * (far[0] + far[3]), 0.5 * (far[1] + far[2]), magenta)
++        # camera body box
++        edges = [(0, 1), (1, 2), (2, 3), (3, 0),
++                 (4, 5), (5, 6), (6, 7), (7, 4),
++                 (0, 4), (1, 5), (2, 6), (3, 7)]
++        for a, b in edges:
++            add(body[a], body[b], white)
++        # camera axes: x forward, y horizontal, z up
++        add(o, world[13], (1.0, 1.0, 0.0))   # forward
++        add(o, world[14], (0.0, 0.6, 1.0))   # horizontal (+y)
++        add(o, world[15], (0.0, 1.0, 0.0))   # up (+z)
++
++        self.gym.add_lines(self.viewer, self.envs[i], len(lines),
++                           np.asarray(lines, dtype=np.float32),
++                           np.asarray(colors, dtype=np.float32))
++
+     def _init_height_points(self):
+         """ Returns points at which the height measurments are sampled (in base frame)
+ 
+diff --git a/legged_gym/legged_gym/utils/webviewer.py b/legged_gym/legged_gym/utils/webviewer.py
+index 4960286..de120df 100644
+--- a/legged_gym/legged_gym/utils/webviewer.py
++++ b/legged_gym/legged_gym/utils/webviewer.py
+@@ -60,6 +60,7 @@ class WebViewer:
+ 
+         self._image = None
+         self._image_depth = None
++        self._front_cameras = []
+         self._camera_id = 0
+         self._camera_type = gymapi.IMAGE_COLOR
+         self._notified = False
+@@ -139,10 +140,12 @@ class WebViewer:
+ 
+         elif key == 219:  # prev
+             self._camera_id = (self._camera_id-1) % self._env.num_envs
++            self._env.lookat_id = self._camera_id
+             return flask.Response(status=200)
+-        
++
+         elif key == 221:  # next
+             self._camera_id = (self._camera_id+1) % self._env.num_envs
++            self._env.lookat_id = self._camera_id
+             return flask.Response(status=200)
+         
+         # pause stream (V: 86)
+@@ -183,8 +186,11 @@ class WebViewer:
+             self._notified = False
+ 
+     def _stream_depth(self) -> bytes:
+-        while self._env.cfg.depth.use_camera:
++        while True:
+             self._event_stream_depth.wait()
++            if self._image_depth is None:
++                self._event_stream_depth.clear()
++                continue
+ 
+             # prepare image
+             image = imageio.imwrite("<bytes>", self._image_depth, format="JPEG")
+@@ -226,10 +232,18 @@ class WebViewer:
+         self._envs = env.envs
+         self._cameras = []
+         self._env = env
++        self._front_cameras = []
+         self.cam_pos_rel = np.array([0, 2, 1])
+         for i in range(self._env.num_envs):
+             root_pos = self._env.root_states[i, :3].cpu().numpy()
+             self.attach_view_camera(i, self._envs[i], self._env.actor_handles[i], root_pos)
++            # dedicated color camera at the depth camera's pose/FOV
++            props = gymapi.CameraProperties()
++            props.width = 480
++            props.height = 270
++            props.horizontal_fov = self._env.cfg.depth.horizontal_fov
++            cam = self._gym.create_camera_sensor(self._envs[i], props)
++            self._front_cameras.append(cam)
+     
+     def render(self,
+                fetch_results: bool = True,
+@@ -271,6 +285,29 @@ class WebViewer:
+         if self._notified:
+             return
+ 
++        # place the front color camera at the robot camera's pose
++        if self._front_cameras:
++            i = self._camera_id
++            rp = self._env.root_states[i, :3]
++            rq = self._env.root_states[i, 3:7]
++            angles = getattr(self._env, "cam_angles", [])
++            angle = float(angles[i]) if i < len(angles) else float(self._env.cfg.depth.angle[0])
++            lp = torch.tensor(self._env.cfg.depth.position,
++                              device=self._env.device, dtype=torch.float)
++            lq = gymapi.Quat.from_euler_zyx(0, np.radians(angle), 0)
++            lqt = torch.tensor([lq.x, lq.y, lq.z, lq.w],
++                               device=self._env.device, dtype=torch.float)
++            eye = rp + torch_utils.quat_rotate(
++                rq.unsqueeze(0), lp.unsqueeze(0)).squeeze(0)
++            fwd = torch_utils.quat_rotate(
++                torch_utils.quat_mul(rq.unsqueeze(0), lqt.unsqueeze(0)),
++                torch.tensor([[1.0, 0.0, 0.0]], device=self._env.device)).squeeze(0)
++            target = eye + 2.0 * fwd
++            self._gym.set_camera_location(
++                self._front_cameras[i], self._envs[i],
++                gymapi.Vec3(*eye.cpu().numpy()),
++                gymapi.Vec3(*target.cpu().numpy()))
++
+         # isaac gym API
+         if fetch_results:
+             self._gym.fetch_results(self._sim, True)
+@@ -295,9 +332,16 @@ class WebViewer:
+         else:
+             raise ValueError("Unsupported camera type")
+ 
+-        if self._env.cfg.depth.use_camera:
+-            self._image_depth = self._env.depth_buffer[self._camera_id, -1].cpu().numpy() + 0.5
+-            self._image_depth = np.uint8(255 * self._image_depth)
++        if self._front_cameras:
++            # render the dedicated front color camera without debug lines,
++            # so the camera view is clean
++            if self._env.viewer is not None:
++                self._gym.clear_lines(self._env.viewer)
++            self._gym.render_all_camera_sensors(self._sim)
++            front = self._gym.get_camera_image(
++                self._sim, self._envs[self._camera_id],
++                self._front_cameras[self._camera_id], gymapi.IMAGE_COLOR)
++            self._image_depth = front.reshape(front.shape[0], -1, 4)[..., :3]
+         
+         root_pos = self._env.root_states[self._camera_id, :3].cpu().numpy()
+         cam_pos = root_pos + self.cam_pos_rel
+@@ -305,7 +349,7 @@ class WebViewer:
+ 
+         # notify stream thread
+         self._event_stream.set()
+-        if self._env.cfg.depth.use_camera:
++        if self._front_cameras:
+             self._event_stream_depth.set()
+         self._notified = True
+ 
