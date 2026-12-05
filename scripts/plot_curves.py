@@ -34,6 +34,10 @@ PATTERNS = OrderedDict([
     ("learning_s", re.compile(r"learning\s*(" + NUM + r")s\)")),
     ("value_loss", re.compile(r"Value function loss:\s*(" + NUM + r")")),
     ("surrogate_loss", re.compile(r"Surrogate loss:\s*(" + NUM + r")")),
+    ("depth_encoder_loss", re.compile(r"Depth encoder loss:\s*(" + NUM + r")")),
+    ("depth_actor_loss", re.compile(r"Depth actor loss:\s*(" + NUM + r")")),
+    ("yaw_loss", re.compile(r"Yaw loss:\s*(" + NUM + r")")),
+    ("delta_yaw_ok", re.compile(r"Delta yaw ok percentage:\s*(" + NUM + r")")),
     ("action_std", re.compile(r"Mean action noise std:\s*(" + NUM + r")")),
     ("reward_total", re.compile(r"Mean reward \(total\):\s*(" + NUM + r")")),
     ("reward_task", re.compile(r"Mean reward \(task\):\s*(" + NUM + r")")),
@@ -144,6 +148,8 @@ def main():
                          "suffix, e.g. setup-logs/run2.log:6000. "
                          "Repeat to stitch resumed runs together.")
     ap.add_argument("--label", help="run label used in the chart title")
+    ap.add_argument("--mode", choices=["auto", "base", "student"],
+                    default="auto", help="panel layout (auto-detected)")
     ap.add_argument("--out", default=os.path.join(
         here, "plots", "train-101-01-base.png"))
     args = ap.parse_args()
@@ -203,25 +209,56 @@ def main():
         "text.color": INK,
         "axes.labelcolor": INK2,
     })
-    fig, axes = plt.subplots(3, 3, figsize=(15, 10), facecolor=SURFACE)
-    panels = [
-        ("Total reward", [("reward_total", "reward_total", SERIES[0])], False),
-        ("Episode length", [("episode_length", "episode_length", SERIES[0])], False),
-        ("Terrain level", [("terrain_level", "terrain_level", SERIES[0])], False),
-        ("Tracking rewards", [
-            ("goal vel", "rew_tracking_goal_vel", SERIES[0]),
-            ("yaw", "rew_tracking_yaw", SERIES[1])], False),
-        ("Penalties", [
-            ("collision", "rew_collision", SERIES[0]),
-            ("action rate", "rew_action_rate", SERIES[1]),
-            ("feet stumble", "rew_feet_stumble", SERIES[2])], False),
-        ("Action noise std", [("std", "action_std", SERIES[0])], False),
-        ("Value function loss", [("value loss", "value_loss", SERIES[0])], True),
-        ("Surrogate loss", [("surrogate loss", "surrogate_loss", SERIES[0])], False),
-        ("Iteration time", [("seconds", "iter_time", SERIES[0])], False),
-    ]
+
+    mode = args.mode
+    if mode == "auto":
+        mode = "student" if any("depth_actor_loss" in r for r in rows) else "base"
+
+    if mode == "student":
+        panels = [
+            ("Total reward", [("reward_total", "reward_total", SERIES[0])], False),
+            ("Episode length", [("episode_length", "episode_length", SERIES[0])], False),
+            ("Terrain level", [("terrain_level", "terrain_level", SERIES[0])], False),
+            ("Tracking rewards", [
+                ("goal vel", "rew_tracking_goal_vel", SERIES[0]),
+                ("yaw", "rew_tracking_yaw", SERIES[1])], False),
+            ("Penalties", [
+                ("collision", "rew_collision", SERIES[0]),
+                ("action rate", "rew_action_rate", SERIES[1]),
+                ("feet stumble", "rew_feet_stumble", SERIES[2])], False),
+            ("Action noise std", [("std", "action_std", SERIES[0])], False),
+            ("Depth actor loss", [("depth actor", "depth_actor_loss", SERIES[0])], False),
+            ("Yaw loss", [("yaw loss", "yaw_loss", SERIES[0])], False),
+            ("Delta yaw ok (fraction)", [("ok", "delta_yaw_ok", SERIES[0])], False),
+            ("Depth encoder loss", [("encoder", "depth_encoder_loss", SERIES[0])], False),
+            ("Iteration time", [("seconds", "iter_time", SERIES[0])], False),
+            ("Computation", [("steps/s", "steps_per_s", SERIES[0])], False),
+        ]
+        ncols = 4
+    else:
+        panels = [
+            ("Total reward", [("reward_total", "reward_total", SERIES[0])], False),
+            ("Episode length", [("episode_length", "episode_length", SERIES[0])], False),
+            ("Terrain level", [("terrain_level", "terrain_level", SERIES[0])], False),
+            ("Tracking rewards", [
+                ("goal vel", "rew_tracking_goal_vel", SERIES[0]),
+                ("yaw", "rew_tracking_yaw", SERIES[1])], False),
+            ("Penalties", [
+                ("collision", "rew_collision", SERIES[0]),
+                ("action rate", "rew_action_rate", SERIES[1]),
+                ("feet stumble", "rew_feet_stumble", SERIES[2])], False),
+            ("Action noise std", [("std", "action_std", SERIES[0])], False),
+            ("Value function loss", [("value loss", "value_loss", SERIES[0])], True),
+            ("Surrogate loss", [("surrogate loss", "surrogate_loss", SERIES[0])], False),
+            ("Iteration time", [("seconds", "iter_time", SERIES[0])], False),
+        ]
+        ncols = 3
+
+    fig, axes = plt.subplots(3, ncols, figsize=(5 * ncols, 10),
+                             facecolor=SURFACE)
     for i, (ax, (title, series, logy)) in enumerate(zip(axes.flat, panels)):
-        draw_panel(ax, plot_rows, series, title, show_xlabel=i >= 6)
+        draw_panel(ax, plot_rows, series, title,
+                   show_xlabel=i >= 2 * ncols)
         if logy:
             ax.set_yscale("log")
 
