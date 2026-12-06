@@ -1,0 +1,13 @@
+diff --git a/legged_gym/legged_gym/scripts/play.py b/legged_gym/legged_gym/scripts/play.py
+index 5fa9dc9..5273c45 100644
+--- a/legged_gym/legged_gym/scripts/play.py
++++ b/legged_gym/legged_gym/scripts/play.py
+@@ -135,7 +135,7 @@ def play(args):
+     infos["depth"] = env.depth_buffer.clone().to(ppo_runner.device)[:, -1] if ppo_runner.if_depth else None
+ 
+     torch.set_grad_enabled(False)  # inference only; avoids RNN graph accumulation
+-    for i in range(10*int(env.max_episode_length)):
++    while True:  # play until the window is closed or Ctrl+C
+         if args.use_jit:
+             if env.cfg.depth.use_camera:
+                 if infos["depth"] is not None:
