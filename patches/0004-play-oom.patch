@@ -1,0 +1,20 @@
+diff --git a/legged_gym/legged_gym/scripts/play.py b/legged_gym/legged_gym/scripts/play.py
+index e4a8845..5fa9dc9 100644
+--- a/legged_gym/legged_gym/scripts/play.py
++++ b/legged_gym/legged_gym/scripts/play.py
+@@ -134,6 +134,7 @@ def play(args):
+     infos = {}
+     infos["depth"] = env.depth_buffer.clone().to(ppo_runner.device)[:, -1] if ppo_runner.if_depth else None
+ 
++    torch.set_grad_enabled(False)  # inference only; avoids RNN graph accumulation
+     for i in range(10*int(env.max_episode_length)):
+         if args.use_jit:
+             if env.cfg.depth.use_camera:
+@@ -152,6 +153,7 @@ def play(args):
+                     obs_student = obs[:, :env.cfg.env.n_proprio].clone()
+                     obs_student[:, 6:8] = 0
+                     depth_latent_and_yaw = depth_encoder(infos["depth"], obs_student)
++                    depth_encoder.detach_hidden_states()
+                     depth_latent = depth_latent_and_yaw[:, :-2]
+                     yaw = depth_latent_and_yaw[:, -2:]
+                 obs[:, 6:8] = 1.5*yaw

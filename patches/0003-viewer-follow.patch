@@ -1,0 +1,18 @@
+diff --git a/legged_gym/legged_gym/envs/base/base_task.py b/legged_gym/legged_gym/envs/base/base_task.py
+index 2472a99..d7494f0 100644
+--- a/legged_gym/legged_gym/envs/base/base_task.py
++++ b/legged_gym/legged_gym/envs/base/base_task.py
+@@ -210,9 +210,8 @@ class BaseTask():
+             else:
+                 self.gym.poll_viewer_events(self.viewer)
+             
+-            if not self.free_cam:
+-                p = self.gym.get_viewer_camera_transform(self.viewer, None).p
+-                cam_trans = torch.tensor([p.x, p.y, p.z], requires_grad=False, device=self.device)
+-                look_at_pos = self.root_states[self.lookat_id, :3].clone()
+-                self.lookat_vec = cam_trans - look_at_pos
++            # Keep the follow camera at the fixed offset [0, 2, 1]. Previously
++            # the offset was re-captured from the viewer transform, which could
++            # lock in the far initial camera position and make the robot tiny.
++            # Press F for the free camera to move around manually.
+             
