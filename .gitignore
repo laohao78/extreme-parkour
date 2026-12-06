@@ -7,7 +7,6 @@ repo/
 
 # Runtime outputs (regenerable)
 setup-logs/
-plots/
 *.log
 
 # Python
